@@ -1,31 +1,44 @@
-# Build the Boulder Debian package on every PR, push to main, and tag push. On
-# tag pushes, additionally create a GitHub release and with the resulting Debian
-# package.
-# Keep in sync with try-release.yml
 name: Build release
 on:
-  push:
-    tags:
-      - release-*
-
+  push: null
 jobs:
+  build-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        GO_VERSION:
+        - 1.19.2
+        - 1.19.5
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v3
+      with:
+        persist-credentials: false
+    - name: Build .deb
+      id: build
+      env:
+        GO_VERSION: ${{ matrix.GO_VERSION }}
+      run: ./tools/make-deb.sh
+    - name: Upload .deb
+      uses: actions/upload-artifact@v4
+      with:
+        name: boulder_debs
+        path: ${{ steps.build.outputs.filename }}
   push-release:
-    runs-on: ubuntu-20.04
+    if: github.event_name == 'push' && contains(github.ref, 'refs/tags/')
+    needs: build-release
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v3
-        with:
-          persist-credentials: false
-
-      - name: Build .deb
-        id: build
-        env:
-          GO_VERSION: 1.19.5
-        run: ./tools/make-deb.sh
-
-      - name: Create release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # https://cli.github.com/manual/gh_release_create
-        run: gh release create "${GITHUB_REF_NAME}" boulder*.deb
+    - name: Download .debs
+      id: download
+      uses: actions/download-artifact@v4
+      with:
+        name: boulder_debs
+    - name: Create release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: gh release -R ${{ github.repository }} create "${GITHUB_REF_NAME}" boulder*.deb
